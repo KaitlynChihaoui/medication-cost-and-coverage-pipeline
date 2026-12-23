@@ -1,9 +1,0 @@
-{
-  "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definitionProperties/2.0.0/schema.json",
-  "version": "4.0",
-  "datasetReference": {
-    "byConnection": {
-      "connectionString": "Data Source=powerbi://api.powerbi.com/v1.0/58b3d54f-16c9-42d3-af08-1fcabd095666/DATA-707-008;initial catalog=\"Medication Coverage Model\";access mode=readonly;integrated security=ClaimsToken;semanticmodelid=0d068995-bede-42e0-aa2d-bd2e5468d3c7"
-    }
-  }
-}
