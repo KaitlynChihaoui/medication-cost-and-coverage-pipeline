@@ -3,7 +3,7 @@ An end-to-end data pipeline and interactive Power BI dashboard that shows how mu
 
 **Demo video:** [Watch the 5-minute walkthrough](YOUR-VIDEO-LINK)
 
-**Write-up:** [Technical blog post](YOUR-BLOG-LINK)
+**Write-up:** [Technical blog post](notebooks/technical_blog_post.Rmd)
 
 ## Why this exists
 
@@ -57,6 +57,7 @@ SyntheticMass download -> raw (dbo_1) -> silver (cleaned) -> gold (analysis-read
 notebooks/
   01_Exploratory_Data_Analysis.ipynb   profiling the raw tables
   02_Data_Transformation.ipynb         raw -> silver -> gold, plus quality checks
+  technical_blog_post.Rmd              
 dashboard/
   screenshots/                         dashboard images and demo video
 ```
