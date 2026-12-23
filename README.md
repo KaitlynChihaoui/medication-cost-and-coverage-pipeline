@@ -1,8 +1,6 @@
 # medication-cost-and-coverage-pipeline
 An end-to-end data pipeline and interactive Power BI dashboard that shows how much of medication cost payers actually cover, built on Microsoft Fabric with synthetic Massachusetts health records.
 
-**Demo video:** [Watch the 5-minute walkthrough](YOUR-VIDEO-LINK)
-
 **Write-up:** [Technical blog post](notebooks/technical_blog_post.Rmd)
 
 ## Why this exists
