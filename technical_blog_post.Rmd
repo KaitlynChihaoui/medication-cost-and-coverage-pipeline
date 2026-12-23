@@ -1,0 +1,175 @@
+---
+title: "Building a Medication Cost and Coverage Data Pipeline: A Technical Case Study"
+author: "Kaitlyn Chihaoui and Shiva Kruthi Palpanoori"
+date: "December 2026"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    theme: flatly
+    df_print: paged
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE)
+```
+
+Insurance payers cover just 3.7% of medication cost in our dataset: $415 million of $11.2 billion, across 4.2 million prescriptions. This post follows the data from a raw Synthea download to a four-page Power BI dashboard, then shows how we would run it for real. Built by Kaitlyn Chihaoui and Shiva Kruthi Palpanoori for DATA 707 Introduction to Data Engineering.
+
+# Problem, Consumer, and Data
+
+**The problem.** "How much of medication cost do payers cover, and does that change with age?" sounds simple. In the raw data it means joining three tables, working out each patient's age on the day of each prescription, and aggregating millions of rows. Nobody does that reliably in a spreadsheet, so the pipeline does it once and the dashboard serves the answer. We say "recorded" coverage on purpose: the data shows what a payer is recorded as paying, not what patients pay out of pocket.
+
+**The consumers.** Hospital administrators and public-health evaluators who want to see where medication money goes and who pays, and data engineers who want to see how patient, payer and medication records connect.
+
+**The data.** SyntheticMass is an open-source set of synthetic Massachusetts health records from the Synthea simulator, funded by MITRE. It has 16 relational tables and about 28 million rows. We use three tables: medications (4,227,723 rows, one per order, with cost and payer coverage), patients (124,150) and payers (10). It is structured, large but not huge, and static: written once and analyzed many times, so a simple batch pipeline is enough. Because the patients are simulated there are no privacy limits, but the patterns reflect the simulator's rules, not real-world findings.
+
+## Storage
+
+One Fabric lakehouse, ConnectedCare, on OneLake. The workload is analytical: written once, read many times, no transactions to process, so a lakehouse that keeps raw files and queryable tables side by side fits. Tables are Delta Lake over columnar Parquet, which adds ACID guarantees and enforced schemas. Raw tables sit in `dbo_1`; we added `silver` (cleaned) and `gold` (analysis-ready) schemas in a medallion pattern. Nothing is deleted, and each layer can be rebuilt from the one below.
+
+## Ingestion
+
+A pull-based batch snapshot: the compressed SyntheticMassV2.gz archive was downloaded from the Synthea site into Fabric and extracted in place, then transformed afterwards (ELT). We verified it by listing the extracted directories and counting rows: 16 tables, including 4,227,723 medication records.
+
+## Transformation
+
+Five SQL notebook steps:
+
+1. **Standardize medications.** Consistent column names, plus the uncovered amount and coverage %, which is null when cost is zero so division by zero cannot happen.
+2. **Slim patients and payers.** Dropped SSN, driver's license, passport, names and street address.
+3. **Derive age at the medication start date**, not today, and bucket it: 0-17, 18-34, 35-49, 50-64, 65+.
+4. **Join the three tables** (two inner joins, on patient_id and payer_id) into `gold.medication_analysis`.
+5. **Aggregate** into overall, payer and payer-by-age summaries, later adding year and cost-band fields for dashboard filters.
+
+## Data quality
+
+```{r dq-table}
+dq <- data.frame(
+  Risk = c("Duplicates", "Rows lost in joins", "Totals disagree", "Division by zero"),
+  Check = c("Distinct vs. total records",
+            "Compared counts with two independent gold aggregations",
+            "Compared cost and coverage across the same aggregations",
+            "Null guard in the first transformation"),
+  Result = c("34 of 4,227,723 (0.0008%); kept, decision documented",
+             "All 4,227,723 present",
+             "Coverage identical ($414,811,973.67); cost off by $0.05 on $11.19B, from rounding",
+             "Handled at the source")
+)
+knitr::kable(dq)
+```
+
+## Data model
+
+Three silver tables mirror the cleaned sources: `medications_clean`, `patients_clean` and `payers_clean`. Four gold tables sit on top. `medication_analysis` has one row per medication record, enriched with age, age group and payer name and denormalized so analysts skip the joins; `overall_summary`, `payer_summary` and `payer_age_summary` hold totals and coverage % at three levels.
+
+## Serving
+
+**Example 1: SQL.** Engineers and analysts query the gold tables directly through the SQL analytics endpoint. This output shows the pattern the whole project turns on: coverage hovers near 1-2% until age 65, then jumps to 14.6%.
+
+```sql
+SELECT age_group, COUNT(*) AS medication_records,
+       ROUND(SUM(total_cost), 2) AS total_medication_cost,
+       ROUND(SUM(payer_coverage), 2) AS total_payer_coverage,
+       ROUND(SUM(payer_coverage) / SUM(total_cost) * 100, 2) AS coverage_percentage
+FROM gold.medication_analysis
+GROUP BY age_group;
+```
+
+```{r age-table}
+age <- data.frame(
+  `Age Group` = c("0-17", "18-34", "35-49", "50-64", "65+"),
+  Records = c("247,711", "766,213", "823,307", "1,043,111", "1,347,381"),
+  `Total Cost` = c("$1,454,131,157.91", "$2,952,414,853.85", "$2,371,189,537.98",
+                   "$2,561,119,248.75", "$1,848,165,537.38"),
+  `Total Coverage` = c("$8,830,911.54", "$40,780,770.08", "$41,643,351.37",
+                       "$54,498,454.90", "$269,058,485.78"),
+  `Coverage %` = c("0.61", "1.38", "1.76", "2.13", "14.56"),
+  check.names = FALSE
+)
+knitr::kable(age, align = c("l", "r", "r", "r", "r"))
+```
+
+**Example 2: the dashboard.** Power BI reads the same gold tables through a semantic model, where metrics like Coverage % are defined once as measures (a ratio of sums, never an average of percentages). Four pages tell the story in order.
+
+**1. The problem.** $11.2 billion in cost, $415 million recorded coverage, 3.7%.
+
+![Dashboard page 1: The Problem](dashboard/screenshots/page1.png)
+
+**2. Who pays.** The uninsured and Medicare carry the highest costs; only Medicare, Dual Eligible, Blue Cross Blue Shield and Medicaid show meaningful coverage.
+
+![Dashboard page 2: Payer Analysis](dashboard/screenshots/page2.png)
+
+**3. By age.** Ages 18-34 drive 26.39% of cost, and coverage jumps at 65 and over.
+
+![Dashboard page 3: Age Groups](dashboard/screenshots/page3.png)
+
+**4. The takeaway.** The findings and next steps.
+
+![Dashboard page 4: The Takeaway](dashboard/screenshots/page4.png)
+
+# Production / Future-State Design
+
+In production this would be a daily, tested batch job with an explicit contract, because everyone depends on one number staying consistent: the share of cost that payers cover.
+
+## Data contract
+
+For `gold.medication_analysis`, the table the dashboard reads:
+
+```{r contract-table}
+contract <- data.frame(
+  Item = c("Grain", "Definitions", "Metric rule", "Refresh", "Quality", "Changes, access, owners"),
+  `What consumers can rely on` = c(
+    "One row per medication record: one order, one patient, one payer",
+    "Dollars; age is whole years between birth date and start date; fixed age bins",
+    "Coverage % = sum of coverage / sum of cost; the row-level column is never averaged",
+    "Daily, so at most 24 hours old; late records get a 60-minute grace period, then are flagged",
+    "No null keys; every record matches one patient and one payer; start date not before birth; payer and age totals agree within rounding",
+    "New columns are non-breaking; renames and redefinitions get notice and a version bump. Row-level data for approved roles only. Owned by the data engineering team"
+  ),
+  check.names = FALSE
+)
+knitr::kable(contract)
+```
+
+## Orchestration
+
+A scheduled pipeline runs these steps in order, each gated on the last:
+
+1. Pull only new and updated records using change data capture, land them raw, and check counts and schema.
+2. Wait out the grace period; late arrivals are flagged for reprocessing, not dropped.
+3. Build silver, then gold: age, joins, aggregates.
+4. Reconcile totals. Only if every check passes, refresh the semantic model; otherwise keep serving yesterday's data and alert the owner.
+
+Transient failures, like the capacity throttling we hit, retry with backoff. Records that repeatedly fail go to a dead-letter location instead of blocking the run.
+
+## Governance and security
+
+- **Privacy.** Real records fall under HIPAA. We already drop direct identifiers; in production we would also pseudonymize patient IDs and suppress small groups so a heatmap cell cannot identify anyone.
+- **Access.** Workspace roles and row-level security limit viewers to developers, clinicians and administrators. The tradeoff: developers need HIPAA training, which shrinks the pool.
+- **Retention and lineage.** Keep everything (it may be legal proof of treatment), and use a catalog so any dashboard number traces back through gold and silver to the raw source.
+
+## Monitoring and DataOps
+
+Alert on freshness (gold not updated on time), volume (daily counts vs the source; ours reconcile exactly, 4,227,723 in and out), validity (null keys, schema drift, dates before birth), reconciliation (a tolerance of about $1 would catch real breaks; we saw $0.05) and business sanity (coverage % leaving its historical band, which catches silent definition changes). Notebooks live in Git and these checks run before any change reaches production; alerts go to a team channel with a short runbook.
+
+# Key Engineering Decisions and Tradeoffs
+
+Three decisions shaped the system more than any single query. Each had a cheaper-looking alternative.
+
+1. **Delta tables in a lakehouse, not CSVs.** We first planned CSVs since the data never changes. However, we ended up resorting to delta tables. Delta adds enforced schemas and ACID, and the SQL endpoint serves Power BI with no export step. The cost is dependence on Fabric, which we were required to use for the class, and its shared capacity.
+2. **Age at the prescription, not current age.** A prescription written at 40 belongs to a 40-year-old's coverage story. The cost is that one patient can appear in several age groups: unique-patient counts sum to 187,515 against 124,150 source patients, so they cannot be added across groups. We considered using the current patient age; however this would not reflect the age at the start of medication which is core to our analysis.
+3. **Keep the 34 duplicates.** That is safe at this scale; on real data we would add explicit matching and merge rules. We chose this approach because the duplicates were only about 0.0008% of our entire dataset, and thus there would be a negligible effect on totals. Removing rows means deciding which copy is correct, and would have required more in-depth metadata in order to make the dataset accurately reflect real-world trends.
+
+# Lessons Learned
+
+What we learned from building the pipeline:
+
+- **"Recorded" matters.** The 3.7% is dragged down by the uninsured (about 15.5% of cost, with $36,841 of coverage on $1.74 billion) and by five private payers that record between $0 and about $11,500 each against $0.5 to $1.2 billion in cost. A 0.0% means none is recorded in this dataset, not that an insurer pays nothing in reality.
+- **Check the story against the numbers.** "Payer mix explains the jump at 65" is only partly true: Medicare and Dual Eligible appear only at 65 and over, but Blue Cross Blue Shield and Medicaid also have much higher coverage there. We also learned to distrust high percentages in tiny heatmap cells until we checked the record counts behind them.
+- **Small details break trust.** Alphabetical sorting put "65+" before "0-17" until a small dimension table fixed the order, and a Fabric capacity error that blocked table edits is why we would separate development from production capacity.
+- **Leave yourself time for experimentation.** Data analysis and dashboard design depend heavily on experimentation. Trial and error teaches you more than successes. So, plan yourself enough time for this lengthy process in advance, especially if you are working under deadlines.
+
+The most important technical challenges we faced were related to navigating MS Fabric. The user interface was difficult for us to figure out and required much experimentation. To be more specific, we learned that MS Fabric does not always automatically save and ended up losing our work multiple times. We addressed this problem by making sure we manually saved our work after each session by clicking file and save. We tried to make this a habit. Another technical challenge we faced was trying to understand all the 16 different raw tables while navigating them in MS Fabric. Because we were working on different devices, and added a monitor to the setup, we were able to directly compare tables and values face to face. Finally, figuring out the Power BI dashboard was also a little confusing because we wanted to start the dashboard from scratch rather than relying on any templates. Figuring out how to change the background color, how to add certain features such as the "next" button and how to create a semantic model to power the report consumed a lot of our time. Honestly, we addressed this by depending on trial and error. We were glad that we started working on it fairly early to leave ourselves time for this experimentation. In short, the most important technical challenge we faced was familiarizing ourselves with MS Fabric itself.
+
+What we would do next with additional time, data, resources, or knowledge: automate reconciliation on every load, add payer-type grouping (government vs. private), report uncovered cost per patient, test on messy real data, ensure that our dashboard is accessible by adding alt text and color-blind friendly color palettes, and run user studies to understand how effective our dashboard is and what sorts of improvements users can benefit from.
