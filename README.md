@@ -1,11 +1,8 @@
 # medication-cost-and-coverage-pipeline
-End-to-end medication cost and payer coverage pipeline on Microsoft Fabric. It takes 4.2M synthetic Massachusetts (Synthea) prescription records through a raw → silver → gold medallion lakehouse to a four-page Power BI dashboard.
-
-# Cost of Care
-
 An end-to-end data pipeline and interactive Power BI dashboard that shows how much of medication cost payers actually cover, built on Microsoft Fabric with synthetic Massachusetts health records.
 
-**Demo video:** [Watch the 3-minute walkthrough](YOUR-VIDEO-LINK)
+**Demo video:** [Watch the 5-minute walkthrough](YOUR-VIDEO-LINK)
+
 **Write-up:** [Technical blog post](YOUR-BLOG-LINK)
 
 ## Why this exists
@@ -15,8 +12,6 @@ Hospital administrators and public-health evaluators often want to know who pays
 The headline finding: payers cover just **3.7%** of medication cost ($415M of $11.2B across 4.2M prescriptions).
 
 ## Dashboard
-
-<!-- SCREENSHOTS GO HERE: save the four dashboard images in dashboard/screenshots/ with these names -->
 
 | Page | What it shows |
 | --- | --- |
@@ -63,8 +58,7 @@ notebooks/
   01_Exploratory_Data_Analysis.ipynb   profiling the raw tables
   02_Data_Transformation.ipynb         raw -> silver -> gold, plus quality checks
 dashboard/
-  screenshots/                         dashboard images and demo GIF
-  dax_measures.md                      Coverage % and the other measures
+  screenshots/                         dashboard images and demo video
 ```
 
 ## Run it yourself
@@ -74,7 +68,7 @@ The notebooks were built in Microsoft Fabric and use its Spark SQL environment a
 1. Create a Fabric workspace and a lakehouse.
 2. Download the SyntheticMass dataset from [synthea.mitre.org](https://synthea.mitre.org/downloads) and load the tables into a `dbo_1` schema.
 3. Run `01_Exploratory_Data_Analysis.ipynb`, then `02_Data_Transformation.ipynb`.
-4. Connect Power BI to the lakehouse's SQL analytics endpoint and apply the measures in `dax_measures.md`.
+4. Connect Power BI to the lakehouse's SQL analytics endpoint.
 
 ## Design notes
 
@@ -89,4 +83,4 @@ Records come from [SyntheticMass](https://synthea.mitre.org/), an open-source se
 
 ## Authors
 
-Kaitlyn Chihaoui and Shiva Kruthi Palpanoori, built for DATA 707, a graduate data engineering course at UNC Chapel Hill.
+Kaitlyn Chihaoui and Shiva Kruthi Palpanoori, built for DATA 707: a graduate data engineering course at UNC Chapel Hill.
